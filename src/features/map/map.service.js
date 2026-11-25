@@ -4,7 +4,10 @@ const AppError = require('../../utils/app-error');
 const storage = require('../../providers/storage');
 const { readGeoreference, isTiff } = require('../../utils/geotiff');
 const { rasterToWebImage } = require('../../utils/raster-to-web');
-const { Cemetery, Orthophoto, MapPath, Grave, Block, Street, Lot } = require('../../models');
+const {
+  Cemetery, Orthophoto, MapPath, Grave, Block, Street, Lot,
+  GraveStatus, Concession, Person, Deceased,
+} = require('../../models');
 
 // TTL longo (7 dias) para a URL assinada da ortofoto: é branding/mapa exibido via
 // <img>/<iframe>, o painel rebusca fresco antes de expirar.
@@ -236,6 +239,13 @@ async function listMapGraves(tenantId, cemeteryId, query = {}) {
   await assertCemetery(tenantId, cemeteryId);
   const { Op } = require('sequelize');
 
+  // detail=1 → camada PRINCIPAL da tela Mapa (todas as covas posicionadas, com
+  // situação/quadra/proprietário/sepultados para cor e rótulo). Sem ele, a camada
+  // de REFERÊNCIA da demarcação (só contorno).
+  if (query.detail === true || query.detail === '1' || query.detail === 'true') {
+    return listMapGravesDetailed(tenantId, cemeteryId, query);
+  }
+
   const where = { tenantId, cemeteryId, geoPolygon: { [Op.ne]: null } };
 
   // bbox = "minLat,minLng,maxLat,maxLng"
@@ -270,6 +280,94 @@ async function listMapGraves(tenantId, cemeteryId, query = {}) {
     raw: true,
   });
   return { data: rows, meta: { total: rows.length, limit, truncated: rows.length >= limit } };
+}
+
+/**
+ * Camada principal da tela MAPA: TODAS as sepulturas posicionadas (contorno OU
+ * ponto) do cemitério, no MESMO formato da listagem de /graves (status, lote →
+ * rua → quadra, owner.person, occupants) para o front reaproveitar o adapter.
+ *
+ * Antes a tela usava GET /graves?perPage=500 — mas a paginação corta em 100 e
+ * ordena por código: num cemitério com milhares de covas, só as 100 primeiras
+ * apareciam e as demarcadas depois disso "sumiam" do Mapa (estavam visíveis na
+ * demarcação, que usa esta rota). Gavetas ficam fora: herdam o contorno do bloco.
+ *
+ * meta.totalRoot = total de sepulturas (sem gavetas) do cemitério — o contador
+ * "X de Y sepulturas demarcadas".
+ */
+async function listMapGravesDetailed(tenantId, cemeteryId, query = {}) {
+  const { Op } = require('sequelize');
+  const where = {
+    tenantId,
+    cemeteryId,
+    parentGraveId: null,
+    [Op.or]: [
+      { geoPolygon: { [Op.ne]: null } },
+      { [Op.and]: [{ latitude: { [Op.ne]: null } }, { longitude: { [Op.ne]: null } }] },
+    ],
+  };
+  const limit = Math.min(
+    Number(query.limit) > 0 ? Number(query.limit) : MAP_GRAVES_MAX_LIMIT,
+    MAP_GRAVES_MAX_LIMIT
+  );
+
+  const [rows, totalRoot] = await Promise.all([
+    Grave.findAll({
+      where,
+      attributes: ['id', 'code', 'geoPolygon', 'latitude', 'longitude'],
+      include: [
+        { model: GraveStatus, as: 'status', attributes: ['id', 'slug', 'name', 'color'] },
+        {
+          model: Lot, as: 'lot', attributes: ['id', 'code'], required: false,
+          include: [{
+            model: Street, as: 'street', attributes: ['id', 'name'], required: false,
+            include: [{ model: Block, as: 'block', attributes: ['id', 'code', 'name'], required: false }],
+          }],
+        },
+      ],
+      order: [['code', 'ASC']],
+      limit,
+    }),
+    Grave.count({ where: { tenantId, cemeteryId, parentGraveId: null } }),
+  ]);
+
+  const ids = rows.map((g) => g.id);
+  const ownerByGrave = {};
+  const occupantsByGrave = {};
+  if (ids.length) {
+    const [concessions, occupants] = await Promise.all([
+      Concession.findAll({
+        where: { tenantId, graveId: { [Op.in]: ids }, status: 'ativa' },
+        attributes: ['id', 'graveId'],
+        include: [{ model: Person, as: 'person', attributes: ['id', 'fullName'] }],
+      }),
+      Deceased.findAll({
+        where: { tenantId, currentGraveId: { [Op.in]: ids } },
+        attributes: ['id', 'fullName', 'currentGraveId'],
+      }),
+    ]);
+    concessions.forEach((c) => {
+      if (!ownerByGrave[c.graveId] && c.person) {
+        ownerByGrave[c.graveId] = { concessionId: c.id, person: { id: c.person.id, fullName: c.person.fullName } };
+      }
+    });
+    occupants.forEach((d) => {
+      (occupantsByGrave[d.currentGraveId] = occupantsByGrave[d.currentGraveId] || []).push({
+        id: d.id, fullName: d.fullName,
+      });
+    });
+  }
+
+  const data = rows.map((g) => {
+    const json = g.toJSON();
+    json.owner = ownerByGrave[g.id] || null;
+    json.occupants = occupantsByGrave[g.id] || [];
+    return json;
+  });
+  return {
+    data,
+    meta: { total: data.length, totalRoot, limit, truncated: data.length >= limit },
+  };
 }
 
 // ---- Malha de caminhos (navegação GPS) ----

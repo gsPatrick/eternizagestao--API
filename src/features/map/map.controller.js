@@ -59,6 +59,7 @@ const listMapGraves = catchAsync(async (req, res) => {
     bbox: req.query.bbox,
     limit: req.query.limit,
     excludeId: req.query.excludeId,
+    detail: req.query.detail,
   });
   return ok(res, data.data, data.meta);
 });

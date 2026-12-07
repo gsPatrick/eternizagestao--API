@@ -42,6 +42,9 @@ router.use('/v1/webhooks/payment-gateway', require('../features/payments/payment
 router.use('/v1/webhooks/asaas', require('../features/payments/payments.asaas-webhook.routes'));
 router.use('/v1/webhooks/signature', require('../features/document-signatures/signatures.webhook.routes'));
 router.use('/v1/webhooks/evolution', require('../features/tenants/evolution-webhook.routes'));
+// Conteúdo da landing institucional (eternizagestao.com.br) — leitura pública,
+// SEM tenant: fica antes dos routers públicos que exigem cidade (search/map).
+router.use('/v1/public', require('../features/platform/platform.public.routes'));
 router.use('/v1/public', require('../features/public-tenants/public-tenants.routes'));
 router.use('/v1/public', require('../features/public-search/public-search.routes'));
 router.use('/v1/public', require('../features/public-map/public-map.routes'));
@@ -56,6 +59,8 @@ router.use('/v1/sessions', require('../features/sessions/sessions.routes'));
 router.use('/v1/tenants', require('../features/tenants/tenants.routes'));
 router.use('/v1/tenant', require('../features/tenants/onboarding.routes'));
 router.use('/v1/tenant', require('../features/tenants/integrations.routes'));
+// Conteúdo da landing institucional — edição exclusiva do super_admin (/admin).
+router.use('/v1/platform', require('../features/platform/platform.routes'));
 // ENFORCEMENT do RBAC por perfil: resolve o usuário (auth) e barra a ESCRITA em
 // módulos que o perfil não concede. A partir daqui, todo acesso administrativo é
 // filtrado pelo perfil vigente. Rotas públicas/login/onboarding ficam acima e

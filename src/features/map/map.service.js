@@ -246,7 +246,9 @@ async function listMapGraves(tenantId, cemeteryId, query = {}) {
     return listMapGravesDetailed(tenantId, cemeteryId, query);
   }
 
-  const where = { tenantId, cemeteryId, geoPolygon: { [Op.ne]: null } };
+  // Gavetas ficam fora: herdam o contorno do bloco (duplicariam o desenho e a
+  // contagem "N demarcações" na tela de demarcação).
+  const where = { tenantId, cemeteryId, parentGraveId: null, geoPolygon: { [Op.ne]: null } };
 
   // bbox = "minLat,minLng,maxLat,maxLng"
   const bbox = String(query.bbox || '').split(',').map(Number);
@@ -276,6 +278,7 @@ async function listMapGraves(tenantId, cemeteryId, query = {}) {
   const rows = await Grave.findAll({
     where,
     attributes: ['id', 'code', 'geoPolygon', 'latitude', 'longitude'],
+    order: [['code', 'ASC']],
     limit,
     raw: true,
   });
